@@ -47,11 +47,12 @@ cbc_discharge() {
     fi
     [[ $rc -ne 0 ]] && return $rc
 
-    local rows="" path st result gaps=0 total=0
+    local rows="" path st result gaps=0 total=0 cbc_gate_row cbc_set_decisions='{}'
     while IFS= read -r path; do
         [[ -z "$path" ]] && continue
         total=$((total + 1))
-        result=$(cbc_gate_report "$path") || return 3
+        _cbc_gate_report "$path" || return 3
+        result="$cbc_gate_row"
         st=$(printf '%s' "$result" | jq -r '.status') || return 3
         case "$st" in
             discharged|waived) : ;;

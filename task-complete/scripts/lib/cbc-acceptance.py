@@ -322,17 +322,22 @@ def record_status(record: dict[str, Any] | None) -> str:
     return value if isinstance(value, str) and value in RECORD_STATUSES else "invalid_record"
 
 
-def report(artifact: str, ledger: Path, policy: str = "unspecified") -> dict[str, Any]:
+def report(artifact: str, ledger: Path, policy: str = "unspecified",
+           delegated: dict[str, bool] | bool | None = None) -> dict[str, Any]:
     view = read_view(artifact, ledger)
     statuses = []
     details = []
     for claim_id in view.ids:
         status = record_status(view.records.get(claim_id))
         if policy == "required" and status in ("discharged", "waived"):
-            try:
-                check_acceptance(artifact, ledger, claim_id if view.named else "")
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            accepted = delegated.get(claim_id) if isinstance(delegated, dict) else delegated
+            if accepted is False:
                 status = "acceptance_required"
+            elif accepted is not True:
+                try:
+                    check_acceptance(artifact, ledger, claim_id if view.named else "")
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+                    status = "acceptance_required"
         statuses.append(status)
         if view.named:
             details.append({"claim_id": claim_id, "status": status})
@@ -454,15 +459,27 @@ def record_binding(artifact: str, record: dict[str, Any]) -> dict[str, Any]:
 def binding(artifact: str, ledger: Path, claim_id: str = "") -> dict[str, Any]:
     view = read_view(artifact, ledger)
     if view.named:
-        record = selected_record(view, claim_id)
-        if record is None:
-            raise ValueError("claim has no verification record")
-        return {**record_binding(artifact, record), "claim_id": claim_id,
-                "claim_set_sha256": digest(canonical(view.inventory)),
-                "evidence_sha256": digest(canonical(record))}
+        return named_binding(artifact, view, claim_id)
     if claim_id:
         selected_record(view, claim_id)
     return {**record_binding(artifact, read_record(ledger)), "evidence_sha256": digest(ledger.read_bytes())}
+
+
+def named_bindings(artifact: str, ledger: Path, ids: list[str]) -> list[dict[str, Any]]:
+    """Expose the existing per-claim bindings from a single ledger read."""
+    view = read_view(artifact, ledger)
+    if not view.named or view.errors or view.inventory is None:
+        raise ValueError("set members require a valid named claim inventory")
+    return [named_binding(artifact, view, claim_id) for claim_id in ids]
+
+
+def named_binding(artifact: str, view: LedgerView, claim_id: str) -> dict[str, Any]:
+    record = selected_record(view, claim_id)
+    if record is None:
+        raise ValueError("claim has no verification record")
+    return {**record_binding(artifact, record), "claim_id": claim_id,
+            "claim_set_sha256": digest(canonical(view.inventory)),
+            "evidence_sha256": digest(canonical(record))}
 
 
 def validate(artifact: str, ledger: Path, approval: str, signature: str, claim_id: str = "") -> None:
@@ -474,6 +491,10 @@ def validate(artifact: str, ledger: Path, approval: str, signature: str, claim_i
     for key, value in expected.items():
         if payload.get(key) != value:
             raise ValueError(f"acceptance binding mismatch: {key}")
+    verify_signature(payload, approval, signature)
+
+
+def verify_signature(payload: dict[str, Any], approval: str, signature: str) -> None:
     for key in ("accepted_by", "approved_at", "approval_ref"):
         if not isinstance(payload.get(key), str) or not payload[key].strip():
             raise ValueError(f"missing approval field: {key}")
@@ -520,6 +541,17 @@ def check_acceptance(artifact: str, ledger: Path, claim_id: str = "") -> None:
 
 def main() -> None:
     action, artifact, *args = sys.argv[1:]
+    if action == "verify-signature":
+        envelope = parse_json(sys.stdin.read())
+        approval = envelope["approval"]
+        verify_signature(parse_json(approval), approval, envelope["signature"])
+        return
+    if action == "read-json":
+        print(json.dumps(parse_json(Path(artifact).read_text())))
+        return
+    if action == "artifact-path":
+        print(artifact_path(artifact))
+        return
     if action == "snapshot":
         print(json.dumps(snapshot(artifact, args[0])))
         return
@@ -527,6 +559,8 @@ def main() -> None:
     acceptance = checked_path(ledger.with_suffix(".acceptance.json"))
     if action == "claim-set":
         declare_claims(artifact, ledger, args[1:])
+    elif action == "named-bindings":
+        print(json.dumps(named_bindings(artifact, ledger, parse_json(args[1]))))
     elif action == "select":
         claim_id = args[1] if len(args) > 1 else ""
         view = read_view(artifact, ledger)
@@ -536,7 +570,9 @@ def main() -> None:
                 claim_acceptance_path(ledger, claim_id)
     elif action in ("status", "metadata", "report"):
         view = read_view(artifact, ledger)
-        result = report(artifact, ledger, args[1] if action == "report" and len(args) > 1 else "unspecified")
+        policy = args[1] if action == "report" and len(args) > 1 else "unspecified"
+        delegated = parse_json(args[2]) if action == "report" and len(args) > 2 and args[2] else None
+        result = report(artifact, ledger, policy, delegated)
         if action == "status":
             print(result["status"])
         elif action == "metadata":

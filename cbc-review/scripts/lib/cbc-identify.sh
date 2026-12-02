@@ -78,9 +78,9 @@ _cbc_filter_mandatory() {
 
     # git check-attr emits "<path>: <attr>: <value>" per requested attribute.
     local out
-    out=$(git check-attr cbc cbc-weight cbc-acceptance -- "${paths[@]}" 2>/dev/null) || return 3
+    out=$(git check-attr cbc cbc-weight cbc-acceptance cbc-acceptance-set -- "${paths[@]}" 2>/dev/null) || return 3
 
-    local -A cbc_val=() weight_val=() acceptance_val=()
+    local -A cbc_val=() weight_val=() acceptance_val=() set_val=()
     local line val rest attr path
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
@@ -92,6 +92,7 @@ _cbc_filter_mandatory() {
             cbc)        cbc_val[$path]="$val" ;;
             cbc-weight) weight_val[$path]="$val" ;;
             cbc-acceptance) acceptance_val[$path]="$val" ;;
+            cbc-acceptance-set) set_val[$path]="$val" ;;
         esac
     done <<< "$out"
 
@@ -102,6 +103,13 @@ _cbc_filter_mandatory() {
             required)
                 [[ "${cbc_val[$p]:-}" == mandatory ]] || { echo "cbc identify: acceptance requires cbc=mandatory: $p" >&2; return 3; } ;;
             *) echo "cbc identify: invalid cbc-acceptance policy: $p" >&2; return 3 ;;
+        esac
+        case "${set_val[$p]:-}" in
+            unspecified) ;;
+            ""|set|unset) echo "cbc identify: invalid cbc-acceptance-set policy: $p" >&2; return 3 ;;
+            *)
+                [[ "${acceptance_val[$p]:-}" == required ]] ||
+                    { echo "cbc identify: set acceptance requires cbc-acceptance=required: $p" >&2; return 3; } ;;
         esac
         if [[ "${cbc_val[$p]:-}" == "mandatory" ]]; then
             w="${weight_val[$p]:-}"
