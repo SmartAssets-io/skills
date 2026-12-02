@@ -35,8 +35,9 @@ usage() {
             Declare expected claims without dropping an existing claim.
   verify    <artifact> [--claim-id ID] [--adapter mock|agentic|embedded] [--claim PATH] [--prover NAME]
             Discharge the artifact's claim via a verifier adapter; record evidence.
-  status    [<artifact>] [--json]
-            Show ledger state for an artifact, or a summary across the ledger.
+  status    [<artifact> ...] [--batch] [--json]
+            Show selected artifact states or a ledger summary.
+            Use --batch for a JSON array with one or more artifacts.
   discharge [--scope diff|epic <EID>] [--files "a b c"] [--strict] [--json]
             Gate: every in-scope CbC-mandatory artifact must be discharged or
             waived. --strict exits non-zero when any remain undischarged.
@@ -44,6 +45,10 @@ usage() {
             Print the unsigned binding for independent maintainer review.
   accept    <artifact> [--claim-id ID] --approval PATH --signature PATH
             Import a signed approval from an authorized maintainer.
+  set-acceptance-payload <inventory>
+            Print the unsigned binding for every member of the inventory.
+  accept-set <inventory> --approval PATH --signature PATH
+            Import one signed approval for the complete inventory.
   waive     <artifact> [--claim-id ID] [--claim PATH] --reason TEXT
             Record an explicit waiver (rationale) against an artifact.
 
@@ -74,6 +79,12 @@ main() {
             ;;
         accept)
             cbc_accept "$@"
+            ;;
+        set-acceptance-payload)
+            cbc_set_payload "$@"
+            ;;
+        accept-set)
+            cbc_set_accept "$@"
             ;;
         status)
             cbc_status "$@"

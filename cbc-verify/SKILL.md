@@ -23,10 +23,12 @@ If the user passed `?`, `--help`, or `-h` as the argument, display ONLY this syn
 Actions:
   claim-set <artifact> --claim-id ID [--claim-id ID ...]
   verify    <artifact> [--claim-id ID] [--adapter mock|agentic|embedded] [--claim PATH] [--prover NAME]
-  status    [<artifact>] [--json]
+  status    [<artifact> ...] [--batch] [--json]
   discharge [--scope diff|epic <EID>] [--files "a b c"] [--strict] [--json]
   acceptance-payload <artifact> [--claim-id ID]
   accept    <artifact> [--claim-id ID] --approval PATH --signature PATH
+  set-acceptance-payload <inventory>
+  accept-set <inventory> --approval PATH --signature PATH
   waive     <artifact> [--claim-id ID] [--claim PATH] --reason TEXT
 
 Pi: /skill:cbc-verify or /cbc-verify
@@ -37,8 +39,7 @@ Pi: /skill:cbc-verify or /cbc-verify
 # Verify and Discharge CbC Claims
 
 `/cbc:verify` is the focused verification/gate skill for CbC-tagged artifacts.
-It covers the operational subcommands that write or inspect evidence:
-`claim-set`, `verify`, `status`, `discharge`, `waive`, `acceptance-payload`, and `accept`.
+Use it to declare claims, run verification, check the gate, record waivers, and import signed approval.
 
 Use `/cbc:review` or `/skill:cbc-review` first to propose `cbc=mandatory` tags,
 then `/cbc:scaffold` if you want deterministic scaffold/tag application. Use
@@ -47,7 +48,7 @@ this skill after claims/specifications exist and tagged artifacts need discharge
 ## Backing script
 
 ```bash
-"scripts/cbc.sh" <claim-set|verify|status|discharge|waive|acceptance-payload|accept> [arguments]
+"scripts/cbc.sh" <action> [arguments]
 ```
 
 Use an immutable tooling checkout for consumer acceptance or migration runs.
@@ -156,15 +157,19 @@ Keep changes on the consumer's approved adoption branch.
 Do not invent input bindings, verification results, or approval fields.
 Do not change claim text, statuses, evidence, or waiver reasons merely to remove a gap.
 
+For set acceptance, follow the “Adopt set acceptance” steps in `/cbc:main`.
+
 ### status
 
 ```bash
 "scripts/cbc.sh" status
 "scripts/cbc.sh" status src/consensus/vote.rs
+"scripts/cbc.sh" status --batch --json src/cleanup.rs src/runner.rs
 ```
 
-Show one artifact result with its named claim results.
-Use `--json` for structured output from an artifact or a summary.
+Show each selected artifact and its named claim results.
+Use `--batch --json` for an array in argument order, including for one artifact.
+Each command checks a shared acceptance set once.
 Status separates verification status from the effective gate status.
 
 ### discharge
@@ -240,6 +245,12 @@ Store envelopes under `<artifact-id>.claims/<sha256-of-claim-id>.acceptance.json
 The payload binds the selected claim ID, source, claim document, canonical record, referenced reports, and normalized inventory.
 Other record updates preserve an unchanged claim's approval when membership stays unchanged.
 Membership changes invalidate all earlier v2 approvals.
+
+For an artifact with `cbc-acceptance-set`, export the declared inventory with `set-acceptance-payload`.
+The maintainer signs the complete payload in the `cbc-acceptance` namespace.
+Import it with `accept-set`.
+Strict discharge checks all members of the set for any member in scope.
+See the [set payload and inventory format](../../../../docs/designs/cbc-skill.md#acceptance-for-a-set-of-artifacts).
 
 A new verification run requires new approval for the selected claim, even when source bytes remain unchanged.
 Never reinterpret a v1 signature as per-claim acceptance.

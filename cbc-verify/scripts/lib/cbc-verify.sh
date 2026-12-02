@@ -74,9 +74,8 @@ cbc_verify() {
 }
 
 _cbc_status_details() {
-    local artifact="$1" ledger="$2" metadata="${3:-}" gate
+    local artifact="$1" ledger="$2" gate="$3" metadata="${4:-}"
     [[ -n "$metadata" ]] || metadata=$(cbc_acceptance_tool metadata "$artifact" "$ledger") || return 3
-    gate=$(cbc_gate_report "$artifact") || return 3
     jq -cn --arg path "$artifact" --argjson raw "$metadata" --argjson gate "$gate" '
         {path:$path,status:$raw.status,gate:$gate.status} +
         (if $raw.claims then {claims: [$raw.claims[] | . as $claim |
@@ -84,30 +83,49 @@ _cbc_status_details() {
          else {} end)'
 }
 
-# cbc status [<artifact>] [--json]
+_cbc_status_selected() {
+    local json="$1" batch="$2" artifact ledger result
+    shift 2
+    local -a results=()
+    for artifact in "$@"; do
+        ledger=$(cbc_ledger_path "$artifact") || return 3
+        _cbc_gate_report "$artifact" "$ledger" || return 3
+        result=$(_cbc_status_details "$artifact" "$ledger" "$cbc_gate_row") || return 3
+        results+=("$result")
+    done
+    if [[ "$json" -eq 1 ]]; then
+        if [[ "$batch" -eq 1 || $# -gt 1 ]]; then
+            printf '%s\n' "${results[@]}" | jq -s '.'
+        else
+            printf '%s\n' "${results[0]}"
+        fi
+    else
+        printf '%s\n' "${results[@]}" | jq -r '
+            "\(.path): \(.status) (gate: \(.gate))",
+            (.claims[]? | "    \(.claim_id): \(.status) (gate: \(.gate))")'
+    fi
+}
+
+# cbc status [<artifact> ...] [--batch] [--json]
 cbc_status() {
-    local artifact="" json=0
+    local json=0 batch=0 cbc_gate_row cbc_set_decisions='{}'
+    local -a artifacts=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json=1 ;;
+            --batch) batch=1 ;;
             -*) echo "cbc status: unknown option '$1'" >&2; return 3 ;;
-            *) [[ -z "$artifact" ]] || return 3; artifact="$1" ;;
+            *) artifacts+=("$1") ;;
         esac
         shift
     done
-    if [[ -n "$artifact" ]]; then
-        local ledger result status gate
-        ledger=$(cbc_ledger_path "$artifact") || return 3
-        result=$(_cbc_status_details "$artifact" "$ledger") || return 3
-        if [[ "$json" -eq 1 ]]; then
-            printf '%s\n' "$result"
-        else
-            status=$(printf '%s' "$result" | jq -r '.status')
-            gate=$(printf '%s' "$result" | jq -r '.gate')
-            echo "$artifact: $status (gate: $gate)"
-            printf '%s' "$result" | jq -r '.claims[]? | "    \(.claim_id): \(.status) (gate: \(.gate))"'
-        fi
-        return 0
+    if [[ ${#artifacts[@]} -gt 0 ]]; then
+        _cbc_status_selected "$json" "$batch" "${artifacts[@]}"
+        return $?
+    fi
+    if [[ "$batch" -eq 1 ]]; then
+        echo "cbc status: --batch requires one or more artifacts" >&2
+        return 3
     fi
     local directories dir f details active st p prior duplicate row identity aggregate_gate rows="" any=0
     local seen=()
@@ -142,7 +160,8 @@ cbc_status() {
             any=1
             row=$(printf '%s' "$details" | jq -c --arg path "${p:-$f}" 'del(.artifact) + {path:$path}')
             if [[ -n "$p" ]] && printf '%s' "$details" | jq -e 'has("claims")' >/dev/null; then
-                row=$(_cbc_status_details "$p" "$f" "$details") || return 3
+                _cbc_gate_report "$p" || return 3
+                row=$(_cbc_status_details "$p" "$f" "$cbc_gate_row" "$details") || return 3
             fi
             if [[ "$json" -eq 1 ]]; then
                 rows+="$row"$'\n'

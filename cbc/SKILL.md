@@ -37,10 +37,12 @@ Subcommands:
                           discharged or waived record. --strict exits non-zero on gaps.
   acceptance-payload <artifact> [--claim-id ID]
   accept    <artifact> [--claim-id ID] --approval PATH --signature PATH
+  set-acceptance-payload <inventory>
+  accept-set <inventory> --approval PATH --signature PATH
   waive     <artifact> [--claim-id ID] [--claim PATH] --reason TEXT
                           Record an explicit waiver with rationale against a claim.
-  status    [<artifact>] [--json]
-                          Show ledger state for an artifact, or a ledger summary.
+  status    [<artifact> ...] [--batch] [--json]
+                          Show selected artifact states or a ledger summary.
 
 Treats AI synthesis as a claim discharged against a specification. CbC-mandatory
 code is tagged via git attributes; evidence lives in docs/cbc-evidence/.
@@ -264,6 +266,18 @@ Keep changes on the consumer's approved adoption branch.
 Do not invent input bindings, verification results, or approval fields.
 Do not change claim text, statuses, evidence, or waiver reasons merely to remove a gap.
 
+#### Adopt set acceptance
+
+1. Preserve the original evidence, signed envelopes, and history.
+2. Pin the approved tooling revision and check the runtime files against the pin.
+3. Declare every member and its selected claim IDs in a reviewed inventory.
+4. Set `cbc-acceptance-set=<inventory-path>` on each member that already requires acceptance.
+5. Run verification for the claims that need current evidence.
+6. Export one set payload and ask the maintainer to review and sign it.
+7. Import the signed payload and run strict discharge for the complete set.
+
+See the [set inventory format](../../../../docs/designs/cbc-skill.md#acceptance-for-a-set-of-artifacts).
+
 ### Tooling revision
 
 For consumer acceptance or migration runs, use an immutable checkout of the approved tooling commit or release tag.
@@ -373,6 +387,20 @@ The payload binds the claim ID, source, claim document, canonical selected recor
 Updates to another record preserve an unchanged claim's approval when membership stays unchanged.
 Membership changes invalidate all earlier v2 approvals.
 
+Use `cbc-acceptance-set=<inventory-path>` to require `cbc-acceptance-set/v1` approval for a set of artifacts.
+One signature covers the inventory and the record for every selected claim.
+A change to any member's binding invalidates the approval for the entire set.
+The gate checks every member even when the scope contains one member.
+Claims outside the set keep their individual acceptance requirements.
+
+```bash
+cbc="scripts/cbc.sh"
+"$cbc" set-acceptance-payload docs/cleanup-acceptance.json > set-approval.json
+# The maintainer independently completes and signs set-approval.json in cbc-acceptance.
+"$cbc" accept-set docs/cleanup-acceptance.json \
+  --approval set-approval.json --signature set-approval.json.sig
+```
+
 A new verification run requires new approval for the selected claim, even when source bytes remain unchanged.
 Never reinterpret a v1 signature as per-claim acceptance.
 
@@ -403,12 +431,17 @@ artifacts satisfy the verification requirement but do not bypass required accept
 
 ### status
 
-Show one artifact's status or a summary across the active evidence directories.
+Show selected artifact states or a summary across the active evidence directories.
 
 ```bash
 "scripts/cbc.sh" status contracts/escrow.move
+"scripts/cbc.sh" status --batch --json src/cleanup.rs src/runner.rs
 "scripts/cbc.sh" status
 ```
+
+With `--json`, multiple artifacts return an array in argument order.
+Use `--batch --json` to get an array for one artifact.
+The command checks each acceptance set once and keeps its decision in memory until it exits.
 
 ## Evidence records
 

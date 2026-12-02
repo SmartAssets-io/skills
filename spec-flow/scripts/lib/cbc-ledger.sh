@@ -10,6 +10,9 @@
 _CBC_LEDGER_SH_LOADED=1
 _CBC_LEDGER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# shellcheck source=cbc-set-acceptance.sh
+source "$_CBC_LEDGER_DIR/cbc-set-acceptance.sh"
+
 cbc_acceptance_tool() {
     python3 "$_CBC_LEDGER_DIR/cbc-acceptance.py" "$@"
 }
@@ -63,22 +66,45 @@ cbc_ledger_waive() {
         '{"kind":"waiver","ref":null,"counterexample":null,"detail":"explicit waiver"}' "$waiver" "$claim_file" "" "$claim_id"
 }
 
-# Echo an artifact's recorded status, or "none".
-# Shared effective status for discharge and completion. Fail closed on policy errors.
+# Set the caller's report and share its in-memory set decisions for this run.
+_cbc_gate_report() {
+    local artifact="$1" ledger="${2:-}" policy="" mandatory="" inventory="" attr value path fallback
+    local cbc_set_acceptance_result=""
+    while IFS= read -r -d '' path && IFS= read -r -d '' attr && IFS= read -r -d '' value; do
+        case "$attr" in
+            cbc) mandatory="$value" ;;
+            cbc-acceptance) policy="$value" ;;
+            cbc-acceptance-set) inventory="$value" ;;
+        esac
+    done < <(git check-attr -z cbc cbc-acceptance cbc-acceptance-set -- "$artifact" 2>/dev/null)
+    if [[ "$policy" != unspecified && ( "$policy" != required || "$mandatory" != mandatory ) ]] ||
+       [[ "$inventory" != unspecified && ( -z "$inventory" || "$inventory" == set ||
+           "$inventory" == unset || "$policy" != required ) ]]; then
+        fallback=policy_error
+    elif [[ "$mandatory" != mandatory ]]; then
+        fallback=not_required
+    elif [[ -z "$ledger" ]] && ! ledger=$(cbc_ledger_path "$artifact"); then
+        fallback=policy_error
+    else
+        if [[ "$inventory" != unspecified ]]; then
+            cbc_set_acceptance_result=false
+            if path=$(cbc_acceptance_tool artifact-path "$artifact" 2>/dev/null); then
+                _cbc_set_gate_acceptance "$inventory" "$path" cbc_set_acceptance_result 2>/dev/null ||
+                    cbc_set_acceptance_result=false
+            fi
+        fi
+        if cbc_gate_row=$(cbc_acceptance_tool report "$artifact" "$ledger" "$policy" "$cbc_set_acceptance_result"); then
+            return 0
+        fi
+        fallback=invalid_record
+    fi
+    cbc_gate_row=$(jq -cn --arg path "$artifact" --arg status "$fallback" '{path:$path,status:$status}')
+}
+
 cbc_gate_report() {
-    local artifact="$1" policy mandatory attrs ledger result
-    attrs=$(git check-attr cbc cbc-acceptance -- "$artifact" 2>/dev/null) || { jq -n --arg path "$artifact" '{path:$path,status:"policy_error"}'; return 0; }
-    mandatory=$(printf '%s\n' "$attrs" | sed -n 's/.*: cbc: //p')
-    policy=$(printf '%s\n' "$attrs" | sed -n 's/.*: cbc-acceptance: //p')
-    case "$policy" in
-        unspecified) ;;
-        required) [[ "$mandatory" == mandatory ]] || { jq -n --arg path "$artifact" '{path:$path,status:"policy_error"}'; return 0; } ;;
-        *) jq -n --arg path "$artifact" '{path:$path,status:"policy_error"}'; return 0 ;;
-    esac
-    [[ "$mandatory" == mandatory ]] || { jq -n --arg path "$artifact" '{path:$path,status:"not_required"}'; return 0; }
-    ledger=$(cbc_ledger_path "$artifact") || { jq -n --arg path "$artifact" '{path:$path,status:"policy_error"}'; return 0; }
-    result=$(cbc_acceptance_tool report "$artifact" "$ledger" "$policy") || { jq -n --arg path "$artifact" '{path:$path,status:"invalid_record"}'; return 0; }
-    printf '%s\n' "$result"
+    local cbc_gate_row cbc_set_decisions='{}'
+    _cbc_gate_report "$1" || return 3
+    printf '%s\n' "$cbc_gate_row"
 }
 
 cbc_gate_status() {
