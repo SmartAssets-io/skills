@@ -76,12 +76,32 @@ def snapshot(artifact: str, claim_file: str) -> dict[str, Any]:
             "claim": claim}
 
 
+def committed_at_head(path: Path, data: bytes) -> bool:
+    """Return true only when HEAD holds exactly these bytes at this path."""
+    try:
+        root = Path(git("rev-parse", "--show-toplevel")).resolve()
+        relative = path.resolve().relative_to(root).as_posix()
+        result = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob", "HEAD:" + relative],
+                                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        return False
+    return result.returncode == 0 and result.stdout == data
+
+
 def archive(path: Path) -> None:
-    """Copy old bytes into content-addressed history without changing the original."""
+    """Copy old bytes into content-addressed history without changing the original.
+
+    Git already preserves bytes that HEAD holds at the same path, so those are not
+    copied. Claim inventories are always copied: has_inventory_history() reads them,
+    and the downgrade check must not depend on reachable Git history.
+    """
     checked_path(path)
     if not path.exists():
         return
-    archive_bytes(path, path.read_bytes())
+    data = path.read_bytes()
+    if not path.name.endswith(".claims.json") and committed_at_head(path, data):
+        return
+    archive_bytes(path, data)
 
 
 def archive_bytes(path: Path, data: bytes) -> None:
@@ -99,7 +119,9 @@ def replace(path: Path, data: bytes) -> None:
     checked_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     archive(path)
-    archive_bytes(path, data)
+    if path.name.endswith(".claims.json"):
+        # The first declaration must leave an archived inventory for the downgrade check.
+        archive_bytes(path, data)
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
