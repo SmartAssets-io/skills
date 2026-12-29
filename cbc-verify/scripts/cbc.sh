@@ -58,9 +58,23 @@ docs/designs/cbc-skill.md.
 EOF
 }
 
+# Remove legacy history copies that the default branch already holds, before a
+# command writes evidence. See docs/designs/cbc-history-retention.md
+# (Automatic prune). Any failure or skip leaves the files, and the command runs.
+cbc_history_auto_prune() {
+    local prune="$SCRIPT_DIR/cbc-history-prune.py"
+    [[ -f "$prune" ]] || return 0
+    python3 "$prune" --auto || true
+}
+
 main() {
     local sub="${1:-}"
     if [[ $# -gt 0 ]]; then shift; fi
+    case "$sub" in
+        verify|claim-set|waive|accept|accept-set)
+            cbc_history_auto_prune
+            ;;
+    esac
     case "$sub" in
         attributes)
             python3 "$SCRIPT_DIR/lib/cbc-attributes.py" "$@"
