@@ -497,6 +497,8 @@ The ledger references each backend report.
 | `CBC_EVIDENCE_DIR` | Override default `docs/cbc-evidence/` path |
 | `CBC_ADAPTER` | Default adapter when `--adapter` is omitted |
 | `CBC_PROVER` | Embedded adapter prover when `--prover` is omitted (`move`, `verus`, `dafny`, `z3`, or `pi-formal-verify`) |
+| `CBC_HISTORY_PRUNE` | Set to `off` to stop the automatic history prune before writing commands. The prune also skips when `CI` is set |
+| `CBC_HISTORY_PRUNE_BRANCH` | Branch for the automatic history prune. The default is the remote default branch (`origin/HEAD`) |
 | `PI_FORMAL_VERIFY_CLI` | Optional absolute path to the `pi-formal-verify` CLI |
 | `PI_FORMAL_VERIFY_PATH` | Optional path to a `pi-formal-verify` checkout. Otherwise CbC searches PATH, the current git root, and the standard sibling workspace location |
 
